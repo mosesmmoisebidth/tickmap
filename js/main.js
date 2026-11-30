@@ -303,7 +303,7 @@ function requestTile(a, b, w) {
   tileTimer = setTimeout(async () => {
     const day = state.day;
     const pages = day.windowPages(a, b);
-    if (pages.length / 2 > 80000) return;  // too wide for exact bins: the pyramid is precise enough there
+    if (pages.length / 2 > 30000) return;  // too wide for exact bins (and ~120 MB of pages): the pyramid covers it
     const rowOf = new Uint16Array(65536).fill(0xffff);
     day.heatLoc.forEach((l, r) => { rowOf[l] = r; });
     try {
