@@ -1,5 +1,7 @@
 # TickMap
 
+**Live: [mosesmmoisebidth.github.io/tickmap](https://mosesmmoisebidth.github.io/tickmap/)** · press *Generate a synthetic day*, or drop a real NASDAQ file.
+
 **Google Maps for one day of the stock market.** Drop a raw NASDAQ TotalView-ITCH 5.0 day file
 (every order of the day, 268.7 million messages, 3.5 GB compressed) into a web page. With no
 upload and no install you zoom from the whole session down to a single nanosecond, open the
@@ -162,6 +164,9 @@ The hard parts, in order:
   and the in-browser demo. It is generated, not market data.
 
 ## Run it
+
+Online: <https://mosesmmoisebidth.github.io/tickmap/> (GitHub Pages; the first visit reloads once to
+turn on cross-origin isolation through `coi-serviceworker.js`). Locally:
 
 ```
 node web/dev-server.mjs        # http://localhost:8600 (sends the cross-origin isolation headers)
