@@ -262,9 +262,12 @@ class DayGenerator {
     s.mid *= std::exp(s.vol * std::normal_distribution<double>(0, 1)(rng_) * 0.25);
     s.mid = std::max(1.0, s.mid);
 
-    const double u = unif();
+    // Event mix: adds ~45%, deletes ~42% (cancels dominate real feeds), the rest replaces,
+    // partial cancels, executions and hidden trades. Deep books get swept toward balance.
+    double u = unif();
     const bool can_touch = !s.live.empty();
-    if (!can_touch || u < 0.50) {  // add
+    if (s.live.size() > 300 && u < 0.45 && unif() < 0.4) u = 0.5;
+    if (!can_touch || u < 0.45) {  // add
       const uint8_t side = unif() < 0.5 ? 'B' : 'S';
       const double depth = std::floor(-std::log(1.0 - unif()) * 3.0);  // ticks from the touch
       uint32_t price = side == 'B' ? tick_round(s.mid - 0.01 * (1 + depth)) : tick_round(s.mid + 0.01 * (1 + depth));
@@ -289,20 +292,29 @@ class DayGenerator {
     // Pick a resting order, biased to recent ones (most orders die young).
     const size_t n = s.live.size();
     const size_t back = std::min(n - 1, size_t(-std::log(1.0 - unif()) * 6.0));
-    const size_t idx = unif() < 0.8 ? n - 1 - back : size_t(rng_() % n);
+    // Bias to recent orders, but sweep stale ones once a book gets deep so it stays bounded.
+    const size_t idx = (unif() < 0.8 && n < 400) ? n - 1 - back : size_t(rng_() % n);
     LiveOrder& o = s.live[idx];
-    auto remove = [&] { s.live[idx] = s.live.back(); s.live.pop_back(); refresh_touch(s); };
-    if (u < 0.86) {  // delete
+    auto at_touch = [&](const LiveOrder& x) {
+      return (x.side == 'B' && x.price == s.best_bid) || (x.side == 'S' && x.price == s.best_ask);
+    };
+    auto remove = [&] {  // only a touch order can move the touch: rescan just then
+      const bool touch = at_touch(o);
+      s.live[idx] = s.live.back();
+      s.live.pop_back();
+      if (touch) refresh_touch(s);
+    };
+    if (u < 0.87) {  // delete
       uint8_t* m = frame(out, 'D', loc, t_);
       put_be64(m + del::kRef, o.ref);
       remove();
-    } else if (u < 0.88) {  // partial cancel
+    } else if (u < 0.89) {  // partial cancel
       const uint32_t c = std::max<uint32_t>(1, o.shares / 2);
       uint8_t* m = frame(out, 'X', loc, t_);
       put_be64(m + cxl::kRef, o.ref);
       put_be32(m + cxl::kShares, c);
       if (c >= o.shares) remove(); else o.shares -= c;
-    } else if (u < 0.92) {  // replace
+    } else if (u < 0.93) {  // replace
       const uint64_t nref = ++ref_;
       const int dt = int(rng_() % 3) - 1;
       uint32_t np = o.price + uint32_t(dt * 100);
@@ -314,9 +326,12 @@ class DayGenerator {
       put_be64(m + rep::kNew, nref);
       put_be32(m + rep::kShares, o.shares);
       put_be32(m + rep::kPrice, np);
+      const bool touch = at_touch(o);
       o.ref = nref;
       o.price = np;
-      refresh_touch(s);
+      if (touch) refresh_touch(s);
+      else if (o.side == 'B' && np > s.best_bid) s.best_bid = np;
+      else if (o.side == 'S' && (!s.best_ask || np < s.best_ask)) s.best_ask = np;
     } else if (u < 0.99) {  // execution at the touch
       const uint8_t side = unif() < 0.5 ? 'B' : 'S';
       const uint32_t touch = side == 'B' ? s.best_bid : s.best_ask;
@@ -332,7 +347,7 @@ class DayGenerator {
       put_be32(m + exe::kShares, qty);
       put_be64(m + exe::kMatch, ++match_);
       if (with_price) { m[exe::kPrintable] = 'Y'; put_be32(m + exe::kPrice, e.price); }
-      if (qty >= e.shares) { s.live[j] = s.live.back(); s.live.pop_back(); refresh_touch(s); }
+      if (qty >= e.shares) { s.live[j] = s.live.back(); s.live.pop_back(); refresh_touch(s); }  // was at the touch
       else e.shares -= qty;
     } else {  // non-displayed trade
       uint8_t* m = frame(out, 'P', loc, t_);

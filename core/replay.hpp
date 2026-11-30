@@ -14,6 +14,9 @@
 namespace tickmap {
 
 constexpr uint32_t kKeyframeEvery = 4096;
+// One stock holds a few thousand live orders at most: a 4 KB ring plus the overflow map is
+// plenty, and building a book per seek must not touch megabytes.
+constexpr int kReplayRingBits = 10;
 
 #pragma pack(push, 1)
 struct BookLevelOut {  // serialized by Replay::seek
@@ -55,7 +58,7 @@ class Replay {
     pages_.assign(pages, pages + n_pages * kPageSize);
     n_pages_ = n_pages;
     clear_outputs();
-    Books books;
+    Books books(kReplayRingBits);
     Cursor c;
     for (size_t p = 0; p < n_pages_; ++p) {
       const PageHeader& h = header(p);
@@ -77,7 +80,7 @@ class Replay {
         rec_kind_.push_back(uint8_t(r.kind | r.flags));
         rec_price_.push_back(px);
         rec_shares_.push_back(r.kind == kCross ? uint32_t(std::min<uint64_t>(r.cross_shares, 0xFFFFFFFFu)) : r.shares);
-        const Top t = books.top(locate_);
+        const Top t = books.top(0);
         if (!t.same_quote(last_top_)) {
           bbo_rec_.push_back(uint32_t(n_));
           bbo_bid_px_.push_back(t.bid_px);
@@ -104,7 +107,7 @@ class Replay {
   // Book state after record `index` (index < 0: before the first record). Serializes up to
   // max_levels per side and max_orders per level into levels()/orders().
   void seek(int64_t index, uint32_t max_levels = 64, uint32_t max_orders = 400) {
-    Books books;
+    Books books(kReplayRingBits);
     Cursor c;
     const size_t target = index < 0 ? 0 : size_t(index) + 1;  // records to apply
     if (target > 0) {
@@ -127,7 +130,7 @@ class Replay {
   RecordOut record(size_t index) {
     RecordOut o{};
     if (index >= n_) return o;
-    Books books;
+    Books books(kReplayRingBits);
     Cursor c;
     const size_t kf = index / kKeyframeEvery;
     restore(books, kf, c);
@@ -223,7 +226,7 @@ class Replay {
     kf.c = c;
     kf.c.in_page = c.in_page;
     kf.first_order = uint32_t(kf_orders_.size());
-    const Books::StockBook* b = books.stock(locate_);
+    const Books::StockBook* b = books.stock(0);
     if (b) {
       for (const auto* side : {&b->bid, &b->ask}) {
         for (const auto& lr : *side) {
@@ -242,7 +245,7 @@ class Replay {
     const Keyframe& kf = keyframes_[kf_index];
     for (uint32_t i = 0; i < kf.n_orders; ++i) {
       const KfOrder& o = kf_orders_[kf.first_order + i];
-      books.add(locate_, o.ref, o.side, o.shares, o.price, o.mpid, o.k);
+      books.add(0, o.ref, o.side, o.shares, o.price, o.mpid, o.k);
     }
     books.stats = BookStats{};
     c = kf.c;
@@ -256,7 +259,7 @@ class Replay {
         if (r.new_k >= ref_of_k_.size()) { ref_of_k_.resize(r.new_k + 1); rec_of_k_.resize(r.new_k + 1); }
         ref_of_k_[r.new_k] = r.ref;
         rec_of_k_[r.new_k] = uint32_t(rec);
-        books.add(locate_, r.ref, (r.flags & kFlagSell) ? 'S' : 'B', r.shares, r.price, r.mpid, r.new_k);
+        books.add(0, r.ref, (r.flags & kFlagSell) ? 'S' : 'B', r.shares, r.price, r.mpid, r.new_k);
         break;
       case kExec:
       case kExecPx:
@@ -299,7 +302,7 @@ class Replay {
     orders_out_.clear();
     bid_levels_ = ask_levels_ = 0;
     live_ = 0;
-    const Books::StockBook* b = books.stock(locate_);
+    const Books::StockBook* b = books.stock(0);
     if (!b) return;
     live_ = b->live;
     for (int side = 0; side < 2; ++side) {

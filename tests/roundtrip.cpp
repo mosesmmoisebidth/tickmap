@@ -155,8 +155,10 @@ int main(int argc, char** argv) {
     GenConfig cfg;
     cfg.stocks = 40;
     cfg.target_messages = 3'000'000;
+    const auto g0 = std::chrono::steady_clock::now();
     data = generate_day(cfg);
-    std::printf("synthetic day: %.1f MB\n", data.size() / 1e6);
+    std::printf("synthetic day: %.1f MB generated in %.2f s\n", data.size() / 1e6,
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - g0).count());
   } else if (argc >= 2) {
     const size_t mb = argc >= 3 ? size_t(std::stoul(argv[2])) : 300;
     data = load(argv[1], mb);
