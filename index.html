@@ -41,6 +41,7 @@
               <button class="primary" id="btn-choose">Choose a file</button>
               <button class="ghost" id="btn-demo">Generate a synthetic day</button>
             </div>
+            <button class="link" id="btn-demo-cap">or a synthetic network capture (pcap with dropped and duplicated packets)</button>
           </div>
         </div>
         <div class="recent" id="recent" hidden>
@@ -96,6 +97,7 @@
             <button data-preset="close">Close 16:00</button>
             <button data-preset="peak">Peak second</button>
             <button data-preset="cursor" title="Zoom to 1 ms around the cursor (Enter)">1 ms at cursor</button>
+            <button class="cap-btn" id="btn-capture" hidden>Capture report</button>
           </div>
           <div class="legend">
             <span><i style="background:#38bdf8"></i>adds</span><span><i style="background:#64748b"></i>cancels</span>
@@ -148,6 +150,16 @@
         <dt>/</dt><dd>search stocks</dd>
       </dl>
       <button class="primary" id="help-close">Close</button>
+    </div>
+  </div>
+  <div class="modal" id="capture" hidden>
+    <div class="modal-card wide">
+      <div class="modal-head"><h3>Network capture</h3><button class="ghost" id="capture-close">Close</button></div>
+      <div class="cap-stats" id="cap-stats"></div>
+      <div class="cap-cols">
+        <div><h4>Sequence gaps <span>packets lost before the capture point</span></h4><div class="cap-table" id="cap-gaps"></div></div>
+        <div><h4>Microbursts <span>busiest windows by arrival time</span></h4><div class="cap-table" id="cap-bursts"></div></div>
+      </div>
     </div>
   </div>
   <div class="toast" id="toast" hidden></div>

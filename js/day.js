@@ -137,7 +137,7 @@ export class Day {
       messages, bytes, firstTs: first, lastTs: last, maxLocate: maxLoc, typeCounts, book,
       shards: ing.shards, sab: ing.sab, opfs: R.every((r) => !r.memPages),
       timing: { seconds: wall, compressed: ing.reader.compressed, mbps: bytes / wall / 1e6, mps: messages / wall },
-      stocks, heatLoc: d.heatLoc,
+      stocks, heatLoc: d.heatLoc, capture: ing.reader.capture || null,
     };
     d.memPages = d.meta.opfs ? null : R.map((r) => r.memPages);
     d.finish(core);

@@ -268,12 +268,12 @@ export class MapView {
   drawActivity(g, W) {
     const [a, b] = this.view;
     const cols = this.day.columns(a, b, W);
-    // Exact window tile from the query worker when zoomed in to 2 minutes or less, or
-    // whenever pixels are narrower than the finest pyramid level (10 ms).
+    // Exact window tile from the query worker once pixels are narrower than the finest
+    // pyramid level (10 ms): it decodes only the pages that overlap the view.
     const t = this.tile;
     const have = !!(t && t.t0 === a && t.t1 === b && t.nbins === W);
     cols.exact = have;
-    if (!have && (b - a <= 120e9 || cols.deep)) this.cb.onTileRequest?.(a, b, W);
+    if (!have && cols.deep) this.cb.onTileRequest?.(a, b, W);
     // Below 1 ms per pixel a rate is misleading (one message in 1 µs reads "1M/s"): count instead.
     cols.counts = have && (b - a) / W < 1e6;
     if (have) {

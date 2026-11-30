@@ -193,6 +193,11 @@ async function openDay(day) {
     <span><b>${fmtInt(m.messages)}</b> messages</span><span><b>${fmtInt(m.stocks.length)}</b> stocks</span>
     <span><b>${fmtBytes(m.bytes)}</b></span><span>opened in <b>${fmtDuration(m.timing.seconds)}</b></span>`;
   setView('viewer');
+  $('#btn-capture').hidden = !m.capture;
+  if (m.capture) {
+    renderCapture(m.capture);
+    if (m.capture.stats.gaps) toast(`Capture: ${fmtInt(m.capture.stats.gaps)} sequence gaps, ${fmtInt(m.capture.stats.missing)} messages lost. Open the capture report.`, false, 7000);
+  }
   bookPanel.empty('Pick a stock to see its order book');
   inspector.empty('Messages of the selected stock appear here');
   map.resize();
@@ -339,6 +344,32 @@ $('#btn-open').addEventListener('click', chooseFile);
 $('#btn-choose').addEventListener('click', chooseFile);
 fileInput.addEventListener('change', () => { if (fileInput.files[0]) startIngest({ file: fileInput.files[0] }); fileInput.value = ''; });
 $('#btn-demo').addEventListener('click', () => startIngest({ synthetic: { stocks: 48, messages: 6_000_000, seed: 20191230 } }));
+$('#btn-demo-cap').addEventListener('click', () => startIngest({ synthetic: { stocks: 32, messages: 2_500_000, seed: 7, capture: true } }));
+
+// ---------------------------------------------------------------- capture report
+function renderCapture(c) {
+  const s = c.stats;
+  const cell = (k, v) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`;
+  $('#cap-stats').innerHTML = [
+    cell('Packets', fmtCompact(s.packets)), cell('MoldUDP64', fmtCompact(s.mold)), cell('Messages', fmtCompact(s.messages)),
+    cell('Gaps', fmtInt(s.gaps)), cell('Lost msgs', fmtInt(s.missing)), cell('Duplicates', fmtInt(s.duplicates)),
+  ].join('');
+  const gapRows = c.gaps.slice(0, 2000).map((g) => `<div class="cap-row" data-ts="${g.itchTs}"><span>${fmtTime(g.itchTs, 6)}</span><span>seq ${fmtInt(g.firstMissing)}</span><span class="miss">−${fmtInt(g.missing)} msgs</span><span>s${g.stream}</span></div>`).join('');
+  $('#cap-gaps').innerHTML = `<div class="cap-row head"><span>Time</span><span>First missing</span><span>Lost</span><span>Stream</span></div>${gapRows || '<div class="empty">No gaps: every sequence number arrived</div>'}`;
+  const burstRows = c.bursts.map((b) => `<div class="cap-row" data-ts="${b.itchTs}"><span>${fmtTime(b.itchTs, 6)}</span><span>${b.windowNs >= 1e6 ? '1 ms' : '100 µs'}</span><span>${fmtInt(b.messages)} msgs</span><span>${fmtCompact(b.messages / (b.windowNs / 1e9))}/s</span></div>`).join('');
+  $('#cap-bursts').innerHTML = `<div class="cap-row head"><span>Time</span><span>Window</span><span>Messages</span><span>Rate</span></div>${burstRows}`;
+}
+$('#btn-capture').addEventListener('click', () => { $('#capture').hidden = false; });
+$('#capture-close').addEventListener('click', () => { $('#capture').hidden = true; });
+$('#capture').addEventListener('click', (e) => {
+  const row = e.target.closest('.cap-row[data-ts]');
+  if (!row || !state.day) return;
+  const t = Number(row.dataset.ts);
+  if (!t) return;
+  $('#capture').hidden = true;
+  map.zoomTo(t, 20 * NS.ms);
+  setCursorTime(t);
+});
 
 const drop = $('#drop');
 ['dragenter', 'dragover'].forEach((ev) => window.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
@@ -394,7 +425,7 @@ window.addEventListener('keydown', (e) => {
     case 'Enter': if (state.cursor != null) map.zoomTo(state.cursor, NS.ms); break;
     case '/': e.preventDefault(); $('#stocks input').focus(); break;
     case '?': $('#help').hidden = !$('#help').hidden; break;
-    case 'Escape': $('#help').hidden = true; break;
+    case 'Escape': $('#help').hidden = true; $('#capture').hidden = true; break;
     default: return;
   }
   e.preventDefault();
