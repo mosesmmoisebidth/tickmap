@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TickMap · one trading day, every message</title>
+  <meta name="description" content="Zoom through a full NASDAQ TotalView-ITCH 5.0 trading day in your browser, from the whole day down to a single nanosecond, with the full order book of any stock at any moment. C++ compiled to WebAssembly; nothing leaves your computer.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f141d'/%3E%3Cpath d='M6 22h5v-6h5v-5h5v-4h5' fill='none' stroke='%23fbbf24' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='26' cy='7' r='2.6' fill='%232dd4bf'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/app.css">
+  <script src="coi-serviceworker.js"></script>
+</head>
+<body>
+<div id="app" data-view="landing">
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="TickMap home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#151b27"/><path d="M6 22h5v-6h5v-5h5v-4h5" fill="none" stroke="#fbbf24" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26" cy="7" r="2.6" fill="#2dd4bf"/></svg>
+      <span>TickMap</span>
+    </a>
+    <div class="dayinfo" id="dayinfo"></div>
+    <div class="actions">
+      <button class="ghost" id="btn-help" title="Keyboard shortcuts (?)">?</button>
+      <button class="primary" id="btn-open">Open ITCH file</button>
+      <input type="file" id="file-input" hidden>
+    </div>
+  </header>
+
+  <main>
+    <!-- landing -->
+    <section id="landing" class="landing">
+      <div class="hero">
+        <h1>One trading day.<br><span>Every message.</span></h1>
+        <p class="lede">Drop a raw NASDAQ TotalView-ITCH&nbsp;5.0 file. A C++ engine compiled to WebAssembly reads every
+          order of the day inside this tab, then lets you zoom from the whole session down to a single nanosecond and open
+          the full order book of any stock at any instant. <b>Nothing is uploaded.</b></p>
+        <div class="drop" id="drop">
+          <div class="drop-inner">
+            <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 31V9m0 0-8 8m8-8 8 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 30v6a4 4 0 0 0 4 4h24a4 4 0 0 0 4-4v-6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+            <div class="drop-title">Drop a day file here</div>
+            <div class="drop-sub">.gz as published by NASDAQ, or uncompressed · files of 10&nbsp;GB+ stream fine</div>
+            <div class="drop-buttons">
+              <button class="primary" id="btn-choose">Choose a file</button>
+              <button class="ghost" id="btn-demo">Generate a synthetic day</button>
+            </div>
+          </div>
+        </div>
+        <div class="recent" id="recent" hidden>
+          <h3>Opened before <span>reopens instantly from this browser's private storage</span></h3>
+          <div class="recent-list" id="recent-list"></div>
+        </div>
+        <div class="caps" id="caps"></div>
+        <p class="source">Real data: NASDAQ publishes full sample days at
+          <a href="https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/" target="_blank" rel="noopener">emi.nasdaq.com/ITCH</a>,
+          for example <code>12302019.NASDAQ_ITCH50.gz</code> (3.5&nbsp;GB, 268.7&nbsp;million messages).</p>
+      </div>
+      <div class="how">
+        <div class="step"><i>1</i><h4>Stream and inflate</h4><p>The file is read in slices and inflated by the browser's native gzip decoder. It is never held in memory.</p></div>
+        <div class="step"><i>2</i><h4>Parse in parallel</h4><p>C++ compiled to WebAssembly with SIMD, one engine per CPU core, fed through a SharedArrayBuffer ring.</p></div>
+        <div class="step"><i>3</i><h4>Index on disk</h4><p>Every stock's messages are re-encoded into compact pages in the browser's private file system (OPFS).</p></div>
+        <div class="step"><i>4</i><h4>Explore</h4><p>Zoomable WebGPU map from precomputed tiles. Any book at any nanosecond, rebuilt from keyframes in milliseconds.</p></div>
+      </div>
+    </section>
+
+    <!-- loading -->
+    <section id="loading" class="loading">
+      <div class="load-card">
+        <div class="load-title"><span id="load-name">Reading…</span><span class="load-pct" id="load-pct">0%</span></div>
+        <div class="progress"><div id="load-bar"></div></div>
+        <div class="load-grid" id="load-grid"></div>
+        <canvas id="load-chart"></canvas>
+        <div class="load-foot" id="load-foot"></div>
+      </div>
+    </section>
+
+    <!-- viewer -->
+    <section id="viewer" class="viewer">
+      <aside class="panel stocks" id="stocks">
+        <div class="panel-head"><h2>Stocks</h2><span class="count"></span></div>
+        <div class="stock-tools">
+          <input type="search" placeholder="Search symbol  ( / )" spellcheck="false" autocomplete="off">
+          <select title="Sort by">
+            <option value="messages">Messages</option>
+            <option value="volume">Volume</option>
+            <option value="trades">Trades</option>
+            <option value="symbol">Symbol</option>
+          </select>
+        </div>
+        <div class="list-head"><span>Symbol</span><span>Messages</span><span>Last</span><span>Day</span></div>
+        <div class="list"></div>
+      </aside>
+
+      <div class="center">
+        <div class="toolbar">
+          <div class="chips" id="presets">
+            <button data-preset="day">Whole day</button>
+            <button data-preset="open">Open 09:30</button>
+            <button data-preset="close">Close 16:00</button>
+            <button data-preset="peak">Peak second</button>
+            <button data-preset="cursor" title="Zoom to 1 ms around the cursor (Enter)">1 ms at cursor</button>
+          </div>
+          <div class="legend">
+            <span><i style="background:#38bdf8"></i>adds</span><span><i style="background:#64748b"></i>cancels</span>
+            <span><i style="background:#a78bfa"></i>replaces</span><span><i style="background:#f59e0b"></i>trades</span>
+            <span class="sep"></span><span><i style="background:#2dd4bf"></i>bid</span><span><i style="background:#fb7185"></i>ask</span>
+          </div>
+        </div>
+        <div class="map" id="map">
+          <canvas class="base"></canvas>
+          <canvas class="gpu"></canvas>
+          <canvas class="overlay"></canvas>
+        </div>
+      </div>
+
+      <aside class="side">
+        <section class="panel book-panel">
+          <div class="panel-head"><h2>Order book</h2><span class="sub" id="book-sub"></span></div>
+          <div class="book" id="book"></div>
+        </section>
+        <section class="panel inspector" id="inspector">
+          <div class="panel-head"><h2>Message</h2>
+            <div class="nav">
+              <button data-step="-100" title="Back 100 (Shift+←)">«</button>
+              <button data-step="-1" title="Previous (←)">‹</button>
+              <button data-step="1" title="Next (→)">›</button>
+              <button data-step="100" title="Forward 100 (Shift+→)">»</button>
+            </div>
+          </div>
+          <div class="body"></div>
+          <form class="jump" id="jump"><input id="jump-input" placeholder="Jump to 09:30:00.000000000" spellcheck="false" autocomplete="off"><button>Go</button></form>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <footer class="statusbar" id="status"><span id="status-left">Ready</span><span id="status-right"></span></footer>
+
+  <div class="modal" id="help" hidden>
+    <div class="modal-card">
+      <h3>Keyboard</h3>
+      <dl>
+        <dt>Scroll / pinch</dt><dd>zoom around the pointer</dd>
+        <dt>Drag</dt><dd>pan through time</dd>
+        <dt>Click</dt><dd>move the cursor (the book follows)</dd>
+        <dt>← →</dt><dd>previous / next message of the stock</dd>
+        <dt>Shift + ← →</dt><dd>100 messages</dd>
+        <dt>+ −</dt><dd>zoom in / out</dd>
+        <dt>Enter</dt><dd>zoom to 1 ms around the cursor</dd>
+        <dt>Home</dt><dd>whole day</dd>
+        <dt>/</dt><dd>search stocks</dd>
+      </dl>
+      <button class="primary" id="help-close">Close</button>
+    </div>
+  </div>
+  <div class="toast" id="toast" hidden></div>
+</div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

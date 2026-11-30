@@ -1,0 +1,13 @@
+{
+  "name": "tickmap",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Google Maps for one day of the stock market: a NASDAQ TotalView-ITCH 5.0 day in the browser, C++/WebAssembly core.",
+  "type": "module",
+  "scripts": {
+    "dev": "node web/dev-server.mjs",
+    "build:wasm": "bash scripts/build-wasm.sh",
+    "test": "node tests/wasm_smoke.mjs && node tests/ring_test.mjs"
+  },
+  "license": "MIT"
+}
