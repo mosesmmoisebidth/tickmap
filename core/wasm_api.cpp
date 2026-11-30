@@ -11,6 +11,7 @@
 #include "engine.hpp"
 #include "gen.hpp"
 #include "log_codec.hpp"
+#include "pcap.hpp"
 #include "replay.hpp"
 #include "simd.hpp"
 
@@ -194,3 +195,39 @@ API void tm_halve_strided_u32(uint32_t* dst, const uint32_t* src, uint32_t n, ui
   simd::halve_strided_u32(dst, src, n, c);
 }
 API uint32_t tm_has_simd() { return simd::kVector; }
+
+// ---------------------------------------------------------------- network capture mode
+struct Capture {
+  std::vector<uint8_t> itch;
+  PcapAnalyzer a{&itch};
+};
+API Capture* tm_pcap_new() { return new Capture(); }
+API void tm_pcap_free(Capture* c) { delete c; }
+API uint32_t tm_pcap_is_capture(const uint8_t* p, uint32_t n) { return PcapAnalyzer::is_capture(p, n) ? 1 : 0; }
+// Feeds capture bytes; returns the recovered ITCH stream so far (length via tm_out_len).
+// Call tm_pcap_clear after copying it out.
+API uint32_t tm_pcap_feed(Capture* c, const uint8_t* p, uint32_t n) { c->a.feed(p, n); return out(c->itch); }
+API void tm_pcap_clear(Capture* c) { c->itch.clear(); }
+API uint32_t tm_pcap_finish(Capture* c) { c->a.finish(); return out(c->itch); }
+API double tm_pcap_stat(Capture* c, uint32_t which) {
+  const CaptureStats& s = c->a.stats;
+  const double v[] = {double(s.bytes), double(s.packets), double(s.udp), double(s.mold), double(s.messages), double(s.heartbeats),
+                      double(s.end_of_session), double(s.gaps), double(s.missing), double(s.duplicates), double(s.duplicate_messages),
+                      double(s.non_ip), double(s.fragments), double(s.truncated), double(s.first_ns), double(s.last_ns),
+                      double(s.streams), double(s.linktype), s.pcapng ? 1.0 : 0.0, s.nanos ? 1.0 : 0.0};
+  return which < sizeof(v) / sizeof(v[0]) ? v[which] : 0;
+}
+API uint32_t tm_pcap_gaps(Capture* c) { return out(c->a.gaps); }
+API uint32_t tm_pcap_bursts(Capture* c) { return out(c->a.bursts); }
+
+// Demo capture: a synthetic day packed into MoldUDP64 packets with drops and duplicates.
+API uint32_t tm_capture_demo(uint32_t stocks, double messages, double seed) {
+  static std::vector<uint8_t> cap;
+  GenConfig g;
+  g.stocks = stocks;
+  g.target_messages = uint64_t(messages);
+  g.seed = uint64_t(seed);
+  const std::vector<uint8_t> day = generate_day(g);
+  cap = make_capture(day, CaptureGenConfig{});
+  return out(cap);
+}

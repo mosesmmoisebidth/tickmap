@@ -211,3 +211,20 @@ main > section { position: absolute; inset: 0; display: none; }
   .viewer { grid-template-columns: 220px minmax(0, 1fr) 300px; }
   .legend { display: none; }
 }
+
+.link { background: none; border: 0; color: var(--dim); font-size: 12.5px; margin-top: 12px; text-decoration: underline; text-underline-offset: 3px; }
+.link:hover { color: var(--muted); }
+.chips .cap-btn { border-color: rgba(251, 113, 133, 0.45); color: var(--ask); }
+.modal-card.wide { width: min(980px, 94vw); max-height: 86vh; display: flex; flex-direction: column; }
+.modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.modal-head h3 { margin: 0; }
+.cap-stats { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 14px; }
+.cap-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; min-height: 0; flex: 1; }
+.cap-cols > div { display: flex; flex-direction: column; min-height: 0; }
+.cap-cols h4 { margin: 0 0 8px; font-size: 13px; }
+.cap-cols h4 span { color: var(--dim); font-weight: 400; margin-left: 6px; }
+.cap-table { overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; max-height: 52vh; }
+.cap-row { display: grid; grid-template-columns: 1.6fr 1fr 1fr 0.7fr; gap: 8px; padding: 5px 10px; font-family: var(--mono); font-size: 12px; border-bottom: 1px solid rgba(148, 163, 184, 0.06); cursor: pointer; }
+.cap-row:hover { background: rgba(148, 163, 184, 0.06); }
+.cap-row.head { color: var(--dim); cursor: default; position: sticky; top: 0; background: var(--panel); font-family: var(--sans); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+.cap-row .miss { color: var(--ask); }

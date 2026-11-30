@@ -16,10 +16,10 @@ export function shardCount() {
 export function runIngest({ file, synthetic, wasmUrl, onProgress }) {
   const shards = shardCount();
   const sab = !!(self.crossOriginIsolated && typeof SharedArrayBuffer === 'function');
-  const name = file ? file.name : `Synthetic day (${synthetic.stocks} stocks)`;
+  const name = file ? file.name : synthetic.capture ? `Synthetic capture (${synthetic.stocks} stocks, MoldUDP64)` : `Synthetic day (${synthetic.stocks} stocks)`;
   const dayId = file
     ? dayIdFor(file.name, file.size, file.lastModified)
-    : `synthetic-${synthetic.stocks}-${synthetic.messages}-${synthetic.seed}`;
+    : `synthetic-${synthetic.capture ? 'cap-' : ''}${synthetic.stocks}-${synthetic.messages}-${synthetic.seed}`;
   const ring = sab ? makeRing(shards) : null;
   const channels = sab ? null : Array.from({ length: shards }, () => new MessageChannel());
   const shardState = Array.from({ length: shards }, () => ({ owned: 0, seen: 0, bytes: 0, written: 0, live: null, done: null, opfs: null }));

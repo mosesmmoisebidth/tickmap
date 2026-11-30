@@ -17,6 +17,7 @@
 #include "../core/apply.hpp"
 #include "../core/engine.hpp"
 #include "../core/gen.hpp"
+#include "../core/pcap.hpp"
 #include "../core/replay.hpp"
 
 using namespace tickmap;
@@ -149,6 +150,34 @@ static void test_roundtrip(const std::vector<uint8_t>& data, uint32_t shards) {
               shards, stocks, records, quotes, seeks, page_bytes / 1e6, data.size() / 1e6, double(data.size()) / double(page_bytes), ingest_s);
 }
 
+// Capture mode: pack the day into MoldUDP64 packets with known drops and duplicates; the
+// analyzer must find exactly those gaps and forward every message that was not lost, once.
+static void test_capture(const std::vector<uint8_t>& day) {
+  CaptureGenConfig cfg;
+  uint64_t dropped = 0;
+  const std::vector<uint8_t> cap = make_capture(day, cfg, &dropped);
+  uint64_t total = 0;
+  { Framer f; f.feed(day.data(), day.size(), [&](const uint8_t*, uint16_t) { ++total; }); }
+  for (size_t chunk : {size_t(1) << 20, size_t(7777)}) {  // odd chunking splits records and blocks
+    std::vector<uint8_t> itch;
+    PcapAnalyzer a(&itch);
+    for (size_t i = 0; i < cap.size(); i += chunk) a.feed(cap.data() + i, std::min(chunk, cap.size() - i));
+    a.finish();
+    const CaptureStats& s = a.stats;
+    uint64_t framed = 0;
+    { Framer f; f.feed(itch.data(), itch.size(), [&](const uint8_t*, uint16_t) { ++framed; }); }
+    CHECK(s.missing == dropped, "capture: missing %" PRIu64 " vs dropped %" PRIu64, s.missing, dropped);
+    CHECK(s.messages + dropped == total, "capture: %" PRIu64 " forwarded + %" PRIu64 " dropped vs %" PRIu64, s.messages, dropped, total);
+    CHECK(framed == s.messages, "capture: re-framed stream has %" PRIu64 " messages", framed);
+    CHECK(s.duplicates > 0 && s.duplicate_messages > 0, "capture: duplicates not detected");
+    CHECK(!a.bursts.empty(), "capture: no bursts");
+    if (chunk == (size_t(1) << 20))
+      std::printf("  capture: %.1f MB pcap, %" PRIu64 " packets, %" PRIu64 " gaps (%" PRIu64 " messages lost), %" PRIu64
+                  " duplicate packets, busiest 100 us: %u messages\n",
+                  cap.size() / 1e6, s.packets, s.gaps, s.missing, s.duplicates, a.bursts.empty() ? 0 : a.bursts[0].messages);
+  }
+}
+
 int main(int argc, char** argv) {
   std::vector<uint8_t> data;
   if (argc >= 2 && std::string(argv[1]) == "--synthetic") {
@@ -170,6 +199,7 @@ int main(int argc, char** argv) {
   test_framer_splits(data);
   test_roundtrip(data, 1);
   test_roundtrip(data, 3);
+  test_capture(data);
   std::printf(failures ? "FAILED (%d)\n" : "all checks passed\n", failures);
   return failures ? 1 : 0;
 }

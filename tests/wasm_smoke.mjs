@@ -107,5 +107,23 @@ check(same, 'kernels.halve matches tm_halve_u32 and scalar');
 core.kernels.add(a, b, N);
 let added = true; for (let i = 0; i < N; i++) if (av[i] !== ((bv[i] * 2) >>> 0)) { added = false; break; }
 check(added, 'kernels.add');
+// 6. capture mode: synthetic MoldUDP64 capture with drops and duplicates
+{
+  const demo = core.out('tm_capture_demo', 12, 300000, 3);
+  const pcap = core.u8(demo.ptr, demo.len).slice();
+  check(x.tm_pcap_is_capture(core.scratch('cap', pcap.subarray(0, 4)), 4) === 1, 'capture magic');
+  const cap = x.tm_pcap_new();
+  let itchBytes = 0;
+  for (let o = 0; o < pcap.length; o += 1 << 20) {
+    const part = pcap.subarray(o, Math.min(pcap.length, o + (1 << 20)));
+    const r = core.out('tm_pcap_feed', cap, core.scratch('capin', part), part.length);
+    itchBytes += r.len;
+    x.tm_pcap_clear(cap);
+  }
+  itchBytes += core.out('tm_pcap_finish', cap).len;
+  const gaps = x.tm_pcap_stat(cap, 7), missing = x.tm_pcap_stat(cap, 8), msgs = x.tm_pcap_stat(cap, 4), dups = x.tm_pcap_stat(cap, 9);
+  check(gaps > 0 && missing > 0 && dups > 0 && msgs > 0 && itchBytes > 0, 'capture analysis');
+  console.log(`capture: ${(pcap.length / 1e6).toFixed(1)} MB pcap, ${msgs.toLocaleString()} messages, ${gaps} gaps (${missing} lost), ${dups} duplicate packets`);
+}
 console.log(failures ? `FAILED (${failures})` : 'wasm smoke test passed');
 process.exit(failures ? 1 : 0);

@@ -15,6 +15,8 @@
 #include "../core/apply.hpp"
 #include "../core/book.hpp"
 #include "../core/framer.hpp"
+#include "../core/gen.hpp"
+#include "../core/pcap.hpp"
 #include "../core/itch.hpp"
 #include "gz_reader.hpp"
 
@@ -72,7 +74,10 @@ void usage() {
                "usage:\n"
                "  tickmap-cli stats    <file[.gz]>\n"
                "  tickmap-cli bbo      <file[.gz]> [--symbols AAPL,MSFT] [--out bbo.csv]\n"
-               "  tickmap-cli bbo-hash <file[.gz]> [--out hashes.csv]\n");
+               "  tickmap-cli bbo-hash <file[.gz]> [--out hashes.csv]\n"
+               "  tickmap-cli bench    <file[.gz]> [--out MB]\n"
+               "  tickmap-cli capture  <file.pcap|.pcapng>\n"
+               "  tickmap-cli make-capture <out.pcap> [--out messages]\n");
 }
 
 }  // namespace
@@ -130,8 +135,53 @@ static int bench(const std::string& file, size_t mb) {
   return 0;
 }
 
+// capture: MoldUDP64 gap / duplicate / microburst report of a pcap or pcapng file.
+static int capture_report(const std::string& file) {
+  ChunkReader reader(file);
+  std::vector<uint8_t> itch;
+  PcapAnalyzer an(&itch);
+  for (;;) {
+    std::vector<uint8_t> c = reader.next();
+    if (c.empty()) break;
+    an.feed(c.data(), c.size());
+    itch.clear();
+  }
+  an.finish();
+  const CaptureStats& s = an.stats;
+  std::printf("%s capture, link type %u, %" PRIu64 " packets (%" PRIu64 " UDP, %" PRIu64 " MoldUDP64), %u stream(s)\n",
+              s.pcapng ? "pcapng" : "pcap", s.linktype, s.packets, s.udp, s.mold, s.streams);
+  std::printf("messages %" PRIu64 ", heartbeats %" PRIu64 ", gaps %" PRIu64 " (%" PRIu64 " messages lost), duplicate packets %" PRIu64 "\n",
+              s.messages, s.heartbeats, s.gaps, s.missing, s.duplicates);
+  for (size_t i = 0; i < an.gaps.size() && i < 10; ++i) {
+    const CaptureGap& g = an.gaps[i];
+    std::printf("  gap    stream %u  first missing seq %" PRIu64 "  lost %" PRIu64 "  at %02d:%02d:%02d.%09d\n", g.stream,
+                g.first_missing, g.missing, int(g.itch_ts / 3600000000000ull), int(g.itch_ts / 60000000000ull % 60),
+                int(g.itch_ts / 1000000000ull % 60), int(g.itch_ts % 1000000000ull));
+  }
+  for (size_t i = 0; i < an.bursts.size() && i < 5; ++i)
+    std::printf("  burst  %u messages in %u us\n", an.bursts[i].messages, an.bursts[i].window_ns / 1000);
+  return 0;
+}
+
+// make-capture: a synthetic day as a MoldUDP64 capture with dropped and duplicated packets.
+static int make_capture_file(const std::string& out, uint64_t messages) {
+  GenConfig g;
+  g.target_messages = messages;
+  const std::vector<uint8_t> day = generate_day(g);
+  uint64_t dropped = 0;
+  const std::vector<uint8_t> cap = make_capture(day, CaptureGenConfig{}, &dropped);
+  std::FILE* f = std::fopen(out.c_str(), "wb");
+  if (!f) { std::fprintf(stderr, "cannot write %s\n", out.c_str()); return 1; }
+  std::fwrite(cap.data(), 1, cap.size(), f);
+  std::fclose(f);
+  std::printf("wrote %s: %.1f MB, %" PRIu64 " messages dropped on purpose\n", out.c_str(), cap.size() / 1e6, dropped);
+  return 0;
+}
+
 int main(int argc, char** argv) {
   Args a = parse_args(argc, argv);
+  if (a.cmd == "capture" && !a.file.empty()) return capture_report(a.file);
+  if (a.cmd == "make-capture" && !a.file.empty()) return make_capture_file(a.file, a.out.empty() ? 2000000 : std::stoull(a.out));
   if (a.cmd == "bench" && !a.file.empty()) return bench(a.file, a.out.empty() ? 1024 : size_t(std::stoul(a.out)));
   if (a.cmd.empty() || a.file.empty()) { usage(); return 2; }
   const bool want_bbo = a.cmd == "bbo", want_hash = a.cmd == "bbo-hash";
