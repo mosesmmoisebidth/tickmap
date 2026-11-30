@@ -13,6 +13,7 @@
 // executes and cancels larger than the remaining size clamp to it, zero-share and
 // zero-price adds are rejected.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
