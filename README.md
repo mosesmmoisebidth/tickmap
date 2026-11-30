@@ -1,6 +1,6 @@
 # TickMap
 
-**Live: [mosesmmoisebidth.github.io/tickmap](https://mosesmmoisebidth.github.io/tickmap/)** · press *Generate a synthetic day*, or drop a real NASDAQ file.
+**Live: [tickmap.mmose.me](https://tickmap.mmose.me)** · press *Generate a synthetic day*, or drop a real NASDAQ file.
 
 **Google Maps for one day of the stock market.** Drop a raw NASDAQ TotalView-ITCH 5.0 day file
 (every order of the day, 268.7 million messages, 3.5 GB compressed) into a web page. With no
@@ -165,8 +165,9 @@ The hard parts, in order:
 
 ## Run it
 
-Online: <https://mosesmmoisebidth.github.io/tickmap/> (GitHub Pages; the first visit reloads once to
-turn on cross-origin isolation through `coi-serviceworker.js`). Locally:
+Online: <https://tickmap.mmose.me> (served with the COOP/COEP headers that enable shared memory). Mirror on
+GitHub Pages: <https://mosesmmoisebidth.github.io/tickmap/> (there the first visit reloads once to turn on
+cross-origin isolation through `coi-serviceworker.js`). Locally:
 
 ```
 node web/dev-server.mjs        # http://localhost:8600 (sends the cross-origin isolation headers)
