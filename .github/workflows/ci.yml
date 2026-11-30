@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  native:
+    name: C++ core (GCC, Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build zlib1g-dev
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build
+      - name: Round-trip, sharding, capture and kernel tests (synthetic day)
+        run: ./build/tickmap-test --synthetic
+      - name: CLI smoke
+        run: |
+          ./build/tickmap-cli make-capture demo.pcap --out 300000
+          ./build/tickmap-cli capture demo.pcap
+
+  wasm:
+    name: WebAssembly build + JS tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build tickmap.wasm and kernels.wasm
+        run: bash scripts/build-wasm.sh
+      - name: WebAssembly smoke test (ingest, replay, seeks, kernels, capture)
+        run: node tests/wasm_smoke.mjs
+      - name: SharedArrayBuffer ring stress test (worker threads)
+        run: node tests/ring_test.mjs
+      - name: Syntax check of the web app
+        run: for f in web/js/*.js web/js/workers/*.js; do node --check "$f"; done
