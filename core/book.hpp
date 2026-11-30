@@ -155,6 +155,9 @@ class OrderIndex {
   }
   size_t size() const { return size_; }
   size_t overflow_size() const { return overflow_.size(); }
+  // Prefetch hints for batched application (see apply_batch): never change state.
+  void prefetch(uint64_t ref) const { __builtin_prefetch(&ring_[ref & mask_]); }
+  uint32_t peek(uint64_t ref) const { return in_window(ref) ? ring_[ref & mask_] : kNil; }
   void clear() { std::fill(ring_.begin(), ring_.end(), kNil); overflow_.clear(); hi_ = 0; size_ = 0; }
 
  private:
@@ -304,6 +307,21 @@ class Books {
   }
 
   size_t live_orders() const { return refs_.size(); }
+
+  // Stage 1 of a prefetched batch: the order-index slot and the stock's book.
+  void prefetch_index(uint64_t ref, uint16_t locate) const {
+    refs_.prefetch(ref);
+    if (locate < books_.size()) __builtin_prefetch(&books_[locate]);
+  }
+  // Stage 2: the order record and its price level (the index slot is in cache by now).
+  void prefetch_order(uint64_t ref) const {
+    const uint32_t oi = refs_.peek(ref);
+    if (oi < orders_.size()) {
+      __builtin_prefetch(&orders_[oi]);
+      const uint32_t lv = orders_[oi].level;
+      if (lv < levels_.size()) __builtin_prefetch(&levels_[lv]);
+    }
+  }
   size_t stocks() const { return books_.size(); }
   const StockBook* stock(uint16_t locate) const { return locate < books_.size() ? &books_[locate] : nullptr; }
 

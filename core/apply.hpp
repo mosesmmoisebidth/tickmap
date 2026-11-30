@@ -33,4 +33,22 @@ inline int apply_message(Books& books, const uint8_t* m) {
   }
 }
 
+// Applies a batch of messages with software prefetching: first every order-index slot and
+// stock book the batch will touch is requested, then every order record, and only then are
+// the messages applied, in order. The misses of a whole batch overlap instead of being paid
+// one after another. on_applied(i, locate) runs after each message.
+template <class F>
+inline void apply_batch(Books& books, const uint8_t* const* msgs, uint32_t n, F&& on_applied) {
+  for (uint32_t i = 0; i < n; ++i) {
+    const uint8_t* m = msgs[i];
+    const uint8_t t = m[0];
+    if (t == 'A' || t == 'F' || t == 'E' || t == 'C' || t == 'X' || t == 'D' || t == 'U') books.prefetch_index(be64(m + 11), be16(m + off::kLocate));
+  }
+  for (uint32_t i = 0; i < n; ++i) {
+    const uint8_t t = msgs[i][0];
+    if (t == 'E' || t == 'C' || t == 'X' || t == 'D' || t == 'U') books.prefetch_order(be64(msgs[i] + 11));
+  }
+  for (uint32_t i = 0; i < n; ++i) on_applied(i, apply_message(books, msgs[i]));
+}
+
 }  // namespace tickmap

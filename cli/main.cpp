@@ -131,6 +131,14 @@ static int bench(const std::string& file, size_t mb) {
     books.reserve_stocks(16384);
     return f.feed(data.data(), data.size(), [&](const uint8_t* m, uint16_t) { sink += uint64_t(apply_message(books, m)); });
   });
+  run("framing + book, prefetched batches", [&] {
+    Framer f;
+    Books books;
+    books.reserve_stocks(16384);
+    return f.feed_batched(data.data(), data.size(), [&](const uint8_t* const* msgs, uint32_t n) {
+      apply_batch(books, msgs, n, [&](uint32_t, int loc) { sink += uint64_t(loc); });
+    });
+  });
   std::fprintf(stderr, "  (checksum %" PRIu64 ")\n", sink);
   return 0;
 }
@@ -200,7 +208,7 @@ int main(int argc, char** argv) {
   std::vector<uint8_t> selected(65536, a.symbols.empty() ? 1 : 0);
   std::vector<uint64_t> rows(65536, 0), hashes(65536, 0);
   uint64_t type_count[256] = {};
-  uint64_t seq = 0, bbo_rows = 0, peak_live = 0, last_ts = 0, max_len = 0;
+  uint64_t seq = 0, bbo_rows = 0, peak_live = 0, last_ts = 0;
   std::vector<char> line(256);
 
   const auto t0 = Clock::now();
@@ -209,35 +217,39 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> chunk = reader.next();
     if (chunk.empty()) break;
     const auto c0 = Clock::now();
-    framer.feed(chunk.data(), chunk.size(), [&](const uint8_t* m, uint16_t len) {
-      const uint8_t type = m[0];
-      ++type_count[type];
-      if (len > max_len) max_len = len;
-      if (type == 'R') {
-        char sym[9];
-        symbol(m + dir::kStock, sym);
-        const uint16_t loc = be16(m + off::kLocate);
-        symbols[loc] = sym;
-        if (!a.symbols.empty() && a.symbols.count(sym)) selected[loc] = 1;
-      }
-      const int loc = apply_message(books, m);
-      if (loc >= 0 && (want_bbo || want_hash)) {
-        Top t;
-        if (books.top_changed(uint16_t(loc), &t)) {
-          const uint64_t ts = be48(m + off::kTs);
-          ++bbo_rows;
-          if (want_hash) {
-            hashes[loc] += bbo_row_hash(rows[loc], ts, t);
-            ++rows[loc];
-          } else if (selected[loc]) {
-            ++rows[loc];
-            std::fprintf(out, "%" PRIu64 ",%" PRIu64 ",%d,%s,%u,%" PRIu64 ",%u,%u,%" PRIu64 ",%u\n", seq, ts, loc,
-                         symbols[loc].c_str(), t.bid_px, t.bid_sz, t.bid_ct, t.ask_px, t.ask_sz, t.ask_ct);
-          }
+    framer.feed_batched(chunk.data(), chunk.size(), [&](const uint8_t* const* msgs, uint32_t n) {
+      for (uint32_t i = 0; i < n; ++i) {  // bookkeeping that never touches the book
+        const uint8_t* m = msgs[i];
+        ++type_count[m[0]];
+        if (m[0] == 'R') {
+          char sym[9];
+          symbol(m + dir::kStock, sym);
+          const uint16_t loc = be16(m + off::kLocate);
+          symbols[loc] = sym;
+          if (!a.symbols.empty() && a.symbols.count(sym)) selected[loc] = 1;
         }
       }
-      last_ts = be48(m + off::kTs);
-      ++seq;
+      // Book updates with software prefetching across the batch, applied strictly in order.
+      apply_batch(books, msgs, n, [&](uint32_t i, int loc) {
+        const uint8_t* m = msgs[i];
+        if (loc >= 0 && (want_bbo || want_hash)) {
+          Top t;
+          if (books.top_changed(uint16_t(loc), &t)) {
+            const uint64_t ts = be48(m + off::kTs);
+            ++bbo_rows;
+            if (want_hash) {
+              hashes[loc] += bbo_row_hash(rows[loc], ts, t);
+              ++rows[loc];
+            } else if (selected[loc]) {
+              ++rows[loc];
+              std::fprintf(out, "%" PRIu64 ",%" PRIu64 ",%d,%s,%u,%" PRIu64 ",%u,%u,%" PRIu64 ",%u\n", seq, ts, loc,
+                           symbols[loc].c_str(), t.bid_px, t.bid_sz, t.bid_ct, t.ask_px, t.ask_sz, t.ask_ct);
+            }
+          }
+        }
+        last_ts = be48(m + off::kTs);
+        ++seq;
+      });
     });
     busy += std::chrono::duration<double>(Clock::now() - c0).count();
     if (books.live_orders() > peak_live) peak_live = books.live_orders();

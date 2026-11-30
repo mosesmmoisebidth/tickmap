@@ -45,6 +45,26 @@ class Framer {
     return count;
   }
 
+  // Same framing, delivered in batches of up to kBatch message pointers:
+  // on_batch(const uint8_t* const* msgs, uint32_t count). Enables apply_batch prefetching.
+  static constexpr uint32_t kBatch = 16;
+  template <class F>
+  uint64_t feed_batched(const uint8_t* p, size_t n, F&& on_batch) {
+    const uint8_t* batch[kBatch];
+    uint32_t k = 0;
+    const uint64_t count = feed(p, n, [&](const uint8_t* m, uint16_t) {
+      if (m >= carry_ && m < carry_ + sizeof(carry_)) {  // the reassembled message lives in carry_: run it alone
+        if (k) { on_batch(batch, k); k = 0; }
+        on_batch(&m, 1);
+        return;
+      }
+      batch[k++] = m;
+      if (k == kBatch) { on_batch(batch, k); k = 0; }
+    });
+    if (k) on_batch(batch, k);
+    return count;
+  }
+
   size_t pending() const { return carry_len_; }
   uint64_t bytes() const { return bytes_; }
   void reset() { carry_len_ = 0; bytes_ = 0; }

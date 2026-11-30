@@ -82,6 +82,29 @@ static void test_roundtrip(const std::vector<uint8_t>& data, uint32_t shards) {
       if (loc >= 0 && books.top_changed(uint16_t(loc), &t)) direct[uint16_t(loc)].push_back({be48(m + 5), t});
     });
   }
+  // The prefetched batch path (used by the CLI) must give exactly the per-message result.
+  {
+    Framer f;
+    Books books;
+    std::map<uint16_t, std::vector<Quote>> batched;
+    f.feed_batched(data.data(), data.size(), [&](const uint8_t* const* msgs, uint32_t n) {
+      apply_batch(books, msgs, n, [&](uint32_t i, int loc) {
+        Top t;
+        if (loc >= 0 && books.top_changed(uint16_t(loc), &t)) batched[uint16_t(loc)].push_back({be48(msgs[i] + 5), t});
+      });
+    });
+    bool same = batched.size() == direct.size();
+    size_t rows = 0;
+    for (auto& [loc, v] : direct) {
+      const auto& w = batched[loc];
+      if (w.size() != v.size()) { same = false; break; }
+      for (size_t i = 0; i < v.size() && same; ++i)
+        same = v[i].ts == w[i].ts && v[i].t.same_quote(w[i].t) && v[i].t.bid_ct == w[i].t.bid_ct && v[i].t.ask_ct == w[i].t.ask_ct;
+      rows += v.size();
+    }
+    CHECK(same, "prefetched batch path differs from per-message application");
+    if (shards == 1) std::printf("  prefetched batches: %zu bbo rows identical to per-message application\n", rows);
+  }
   // Engine with N shards (each would run on its own thread in the browser).
   const auto t0 = std::chrono::steady_clock::now();
   std::vector<Engine*> engines;

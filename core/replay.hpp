@@ -107,6 +107,7 @@ class Replay {
   // Book state after record `index` (index < 0: before the first record). Serializes up to
   // max_levels per side and max_orders per level into levels()/orders().
   void seek(int64_t index, uint32_t max_levels = 64, uint32_t max_orders = 400) {
+    if (index >= int64_t(n_)) index = int64_t(n_) - 1;  // a request for a previously loaded, longer stock
     Books books(kReplayRingBits);
     Cursor c;
     const size_t target = index < 0 ? 0 : size_t(index) + 1;  // records to apply
