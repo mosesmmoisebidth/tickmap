@@ -1,0 +1,6 @@
+build/
+*.gz
+*.itch
+web/build/
+node_modules/
+__pycache__/

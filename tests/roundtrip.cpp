@@ -1,0 +1,173 @@
+// End-to-end check of the storage format on real or synthetic data:
+//   raw ITCH -> Engine (1 or N shards) -> per-stock pages -> Replay
+// must give, for every stock, exactly the best bid/offer sequence that applying the raw
+// messages directly to a book gives, and seek(i) must land on the same book as the replay.
+//
+//   tickmap-test <file[.gz]> [MB]      first MB of a real day (default 300)
+//   tickmap-test --synthetic           a generated day
+#include <chrono>
+#include <cinttypes>
+#include <cstdio>
+#include <map>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "../cli/gz_reader.hpp"
+#include "../core/apply.hpp"
+#include "../core/engine.hpp"
+#include "../core/gen.hpp"
+#include "../core/replay.hpp"
+
+using namespace tickmap;
+
+static int failures = 0;
+#define CHECK(cond, ...)                                    \
+  do {                                                      \
+    if (!(cond)) {                                          \
+      ++failures;                                           \
+      std::fprintf(stderr, "FAIL %s:%d: ", __FILE__, __LINE__); \
+      std::fprintf(stderr, __VA_ARGS__);                    \
+      std::fprintf(stderr, "\n");                           \
+    }                                                       \
+  } while (0)
+
+struct Quote { uint64_t ts; Top t; };
+
+static std::vector<uint8_t> load(const std::string& path, size_t mb) {
+  ChunkReader r(path);
+  std::vector<uint8_t> d;
+  while (d.size() < (mb << 20)) {
+    std::vector<uint8_t> c = r.next();
+    if (c.empty()) break;
+    d.insert(d.end(), c.begin(), c.end());
+  }
+  return d;
+}
+
+static void test_framer_splits(const std::vector<uint8_t>& data) {
+  Framer whole;
+  uint64_t sum_a = 0, n_a = 0;
+  whole.feed(data.data(), data.size(), [&](const uint8_t* m, uint16_t len) { sum_a += m[0] * 131u + len + be48(m + 5); ++n_a; });
+  std::mt19937 rng(7);
+  for (int trial = 0; trial < 3; ++trial) {
+    Framer f;
+    uint64_t sum_b = 0, n_b = 0;
+    size_t i = 0;
+    while (i < data.size()) {
+      size_t step = trial == 0 ? 1 + rng() % 3 : 1 + rng() % 100000;  // includes 1-byte chunks
+      if (trial == 0 && i > 200000) step = 1 + rng() % 4096;          // keep the byte-wise run short
+      step = std::min(step, data.size() - i);
+      f.feed(data.data() + i, step, [&](const uint8_t* m, uint16_t len) { sum_b += m[0] * 131u + len + be48(m + 5); ++n_b; });
+      i += step;
+    }
+    CHECK(n_a == n_b && sum_a == sum_b, "framer split trial %d: %" PRIu64 " vs %" PRIu64 " messages", trial, n_a, n_b);
+  }
+  std::printf("  framer: %" PRIu64 " messages identical under random chunking (incl. 1-byte chunks)\n", n_a);
+}
+
+static void test_roundtrip(const std::vector<uint8_t>& data, uint32_t shards) {
+  // Direct: raw messages into one book, top-of-book after every book event.
+  std::map<uint16_t, std::vector<Quote>> direct;
+  std::map<uint16_t, uint64_t> msgs_per_locate;
+  {
+    Framer f;
+    Books books;
+    f.feed(data.data(), data.size(), [&](const uint8_t* m, uint16_t) {
+      ++msgs_per_locate[be16(m + 1)];
+      const int loc = apply_message(books, m);
+      Top t;
+      if (loc >= 0 && books.top_changed(uint16_t(loc), &t)) direct[uint16_t(loc)].push_back({be48(m + 5), t});
+    });
+  }
+  // Engine with N shards (each would run on its own thread in the browser).
+  const auto t0 = std::chrono::steady_clock::now();
+  std::vector<Engine*> engines;
+  std::vector<std::vector<uint8_t>> files(shards);
+  for (uint32_t s = 0; s < shards; ++s) engines.push_back(new Engine(s, shards));
+  for (size_t i = 0; i < data.size(); i += 1 << 20) {  // 1 MB chunks like the browser pipeline
+    const size_t n = std::min<size_t>(1 << 20, data.size() - i);
+    for (Engine* e : engines) {
+      e->feed(data.data() + i, n);
+      auto& pg = e->pages();
+      files[e->shard()].insert(files[e->shard()].end(), pg.begin(), pg.end());
+      pg.clear();
+    }
+  }
+  uint64_t page_bytes = 0, records = 0;
+  for (Engine* e : engines) {
+    e->finish();
+    auto& pg = e->pages();
+    files[e->shard()].insert(files[e->shard()].end(), pg.begin(), pg.end());
+    pg.clear();
+    page_bytes += files[e->shard()].size();
+  }
+  const double ingest_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+
+  // Replay every stock from its pages and compare.
+  std::map<uint16_t, std::vector<const PageEntry*>> by_stock;
+  for (Engine* e : engines)
+    for (const PageEntry& pe : e->page_index()) by_stock[pe.locate].push_back(&pe);
+  std::mt19937 rng(11);
+  size_t stocks = 0, quotes = 0, seeks = 0;
+  for (auto& [loc, entries] : by_stock) {
+    std::vector<uint8_t> pages;
+    const uint32_t shard = loc == 0 ? 0 : loc % shards;
+    for (const PageEntry* pe : entries)
+      pages.insert(pages.end(), files[shard].begin() + std::ptrdiff_t(size_t(pe->page_no) * kPageSize),
+                   files[shard].begin() + std::ptrdiff_t(size_t(pe->page_no + 1) * kPageSize));
+    Replay rp;
+    const size_t n = rp.load(pages.data(), entries.size());
+    records += n;
+    CHECK(n == msgs_per_locate[loc], "locate %u: %zu records vs %" PRIu64 " messages", loc, n, msgs_per_locate[loc]);
+    const auto& want = direct[loc];
+    CHECK(rp.bbo_rec().size() == want.size(), "locate %u: %zu bbo rows vs %zu direct", loc, rp.bbo_rec().size(), want.size());
+    const size_t m = std::min(rp.bbo_rec().size(), want.size());
+    for (size_t i = 0; i < m; ++i) {
+      const Top& t = want[i].t;
+      const bool same = rp.rec_ts()[rp.bbo_rec()[i]] == want[i].ts && rp.bbo_bid_px()[i] == t.bid_px &&
+                        rp.bbo_ask_px()[i] == t.ask_px && rp.bbo_bid_sz()[i] == t.bid_sz && rp.bbo_ask_sz()[i] == t.ask_sz;
+      if (!same) { CHECK(false, "locate %u: bbo row %zu differs", loc, i); break; }
+    }
+    quotes += m;
+    // Random seeks: the serialized book's best levels must equal the replay's top at that record.
+    for (int s = 0; s < 4 && n > 0; ++s) {
+      const size_t idx = rng() % n;
+      rp.seek(int64_t(idx));
+      size_t j = size_t(std::upper_bound(rp.bbo_rec().begin(), rp.bbo_rec().end(), uint32_t(idx)) - rp.bbo_rec().begin());
+      uint32_t bid = 0, ask = 0;
+      if (j > 0) { bid = rp.bbo_bid_px()[j - 1]; ask = rp.bbo_ask_px()[j - 1]; }
+      const uint32_t got_bid = rp.bid_levels() ? rp.levels()[0].price : 0;
+      const uint32_t got_ask = rp.ask_levels() ? rp.levels()[rp.bid_levels()].price : 0;
+      CHECK(bid == got_bid && ask == got_ask, "locate %u seek %zu: book %u/%u vs replay %u/%u", loc, idx, got_bid, got_ask, bid, ask);
+      ++seeks;
+    }
+    ++stocks;
+  }
+  for (Engine* e : engines) delete e;
+  std::printf("  %u shard(s): %zu stocks, %" PRIu64 " records, %zu bbo rows and %zu random seeks match; pages %.1f MB for %.1f MB of ITCH (%.2fx), ingest %.2f s\n",
+              shards, stocks, records, quotes, seeks, page_bytes / 1e6, data.size() / 1e6, double(data.size()) / double(page_bytes), ingest_s);
+}
+
+int main(int argc, char** argv) {
+  std::vector<uint8_t> data;
+  if (argc >= 2 && std::string(argv[1]) == "--synthetic") {
+    GenConfig cfg;
+    cfg.stocks = 40;
+    cfg.target_messages = 3'000'000;
+    data = generate_day(cfg);
+    std::printf("synthetic day: %.1f MB\n", data.size() / 1e6);
+  } else if (argc >= 2) {
+    const size_t mb = argc >= 3 ? size_t(std::stoul(argv[2])) : 300;
+    data = load(argv[1], mb);
+    std::printf("%s: first %.1f MB\n", argv[1], data.size() / 1e6);
+  } else {
+    std::fprintf(stderr, "usage: tickmap-test <file[.gz]> [MB] | --synthetic\n");
+    return 2;
+  }
+  test_framer_splits(data);
+  test_roundtrip(data, 1);
+  test_roundtrip(data, 3);
+  std::printf(failures ? "FAILED (%d)\n" : "all checks passed\n", failures);
+  return failures ? 1 : 0;
+}
