@@ -15,6 +15,7 @@
 
 #include "../cli/gz_reader.hpp"
 #include "../core/apply.hpp"
+#include "../core/asm/kernels_native.hpp"
 #include "../core/engine.hpp"
 #include "../core/gen.hpp"
 #include "../core/pcap.hpp"
@@ -178,6 +179,49 @@ static void test_capture(const std::vector<uint8_t>& day) {
   }
 }
 
+// Pyramid kernels: scalar reference vs SSE2 intrinsics vs the hand-written AVX2 assembly.
+static void test_kernels() {
+  const uint32_t n = 1u << 24;  // 16M outputs from 32M inputs (128 MB)
+  std::vector<uint32_t> src(size_t(n) * 2 + 7), a(n + 3), b(n + 3), c(n + 3);
+  uint32_t x = 2463534242u;
+  for (auto& v : src) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; v = x >> 8; }
+  auto time = [&](auto&& f) {
+    double best = 1e30;
+    for (int r = 0; r < 5; ++r) {
+      const auto t0 = std::chrono::steady_clock::now();
+      f();
+      best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    }
+    return src.size() * 4 / 2.0 / best / 1e9 * 2;  // GB/s of input
+  };
+  const double gs = time([&] { for (uint32_t i = 0; i < n; ++i) a[i] = src[2 * i] + src[2 * i + 1]; });
+  const double gv = time([&] { simd::halve_u32(b.data(), src.data(), n); });
+  const double ga = time([&] { native::halve_u32(c.data(), src.data(), n); });
+  for (uint32_t odd : {1u, 3u, 7u, 9u, 15u}) native::halve_u32(c.data(), src.data(), odd);  // tails
+  bool same = true;
+  for (uint32_t i = 0; i < n; ++i) if (a[i] != b[i] || a[i] != c[i]) { same = false; break; }
+  CHECK(same, "pyramid kernels disagree");
+  std::printf("  pyramid kernel, 128 MB (RAM-bound): scalar %.1f GB/s, SSE2 %.1f GB/s, %s %.1f GB/s, identical\n", gs, gv,
+              native::has_avx2() ? "AVX2 assembly" : "dispatch", ga);
+  // Cache-resident: 64 KB in, repeated, so the instruction mix decides.
+  const uint32_t m = 1u << 13;
+  auto hot = [&](auto&& f) {
+    double best = 1e30;
+    for (int r = 0; r < 5; ++r) {
+      const auto t0 = std::chrono::steady_clock::now();
+      for (int k = 0; k < 4000; ++k) f();
+      best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    }
+    return 4000.0 * m * 8 / best / 1e9;
+  };
+  volatile uint32_t sink = 0;
+  const double hs = hot([&] { for (uint32_t i = 0; i < m; ++i) a[i] = src[2 * i] + src[2 * i + 1]; sink = sink + a[m - 1]; });
+  const double hv = hot([&] { simd::halve_u32(b.data(), src.data(), m); sink = sink + b[m - 1]; });
+  const double ha = hot([&] { native::halve_u32(c.data(), src.data(), m); sink = sink + c[m - 1]; });
+  std::printf("  pyramid kernel, 64 KB (L2-resident): scalar %.1f GB/s, SSE2 %.1f GB/s, %s %.1f GB/s\n", hs, hv,
+              native::has_avx2() ? "AVX2 assembly" : "dispatch", ha);
+}
+
 int main(int argc, char** argv) {
   std::vector<uint8_t> data;
   if (argc >= 2 && std::string(argv[1]) == "--synthetic") {
@@ -196,6 +240,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "usage: tickmap-test <file[.gz]> [MB] | --synthetic\n");
     return 2;
   }
+  test_kernels();
   test_framer_splits(data);
   test_roundtrip(data, 1);
   test_roundtrip(data, 3);

@@ -34,13 +34,21 @@ endif()
 
 find_package(Threads REQUIRED)
 
-add_executable(tickmap-cli cli/main.cpp)
+# Hand-written x86-64 kernels (GNU assembler syntax; MSVC would need MASM).
+set(TICKMAP_ASM "")
+if(NOT MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
+  enable_language(ASM)
+  set(TICKMAP_ASM core/asm/halve_x86_64.S)
+  add_compile_definitions(TICKMAP_HAVE_ASM=1)
+endif()
+
+add_executable(tickmap-cli cli/main.cpp ${TICKMAP_ASM})
 target_link_libraries(tickmap-cli PRIVATE ${TICKMAP_ZLIB} Threads::Threads)
 if(MINGW)
   target_link_options(tickmap-cli PRIVATE -static)
 endif()
 
-add_executable(tickmap-test tests/roundtrip.cpp)
+add_executable(tickmap-test tests/roundtrip.cpp ${TICKMAP_ASM})
 target_link_libraries(tickmap-test PRIVATE ${TICKMAP_ZLIB} Threads::Threads)
 if(MINGW)
   target_link_options(tickmap-test PRIVATE -static)
