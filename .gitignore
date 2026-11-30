@@ -1,4 +1,4 @@
-build/
+/build/
 *.gz
 *.itch
 node_modules/
